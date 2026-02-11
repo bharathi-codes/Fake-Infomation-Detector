@@ -13,14 +13,22 @@ import {
   XCircle,
   ExternalLink,
   Loader2,
+  Sparkles,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { searchFactChecks, getCredibilityScore, FactCheckClaim } from "../../services/factCheckService";
+import { verifyClaimWithTavily, TavilySearchResult } from "../../services/tavilyService";
 import { API_CONFIG } from "../../config/api";
 
 export function Result() {
   const navigate = useNavigate();
   const [factCheckResults, setFactCheckResults] = useState<FactCheckClaim[]>([]);
+  const [tavilyResults, setTavilyResults] = useState<Array<{
+    claim: string;
+    answer: string;
+    sources: TavilySearchResult[];
+    confidence: number;
+  }>>([]);
   const [isLoadingFactChecks, setIsLoadingFactChecks] = useState(true);
   const [factCheckError, setFactCheckError] = useState<string | null>(null);
 
@@ -59,11 +67,13 @@ export function Result() {
     },
     {
       title: "Content Fact-Check",
-      score: factCheckResults.length > 0 ? 60 : 0,
-      status: factCheckResults.length > 0 ? "warning" : "unknown",
+      score: (factCheckResults.length > 0 || tavilyResults.length > 0) ? 60 : 0,
+      status: (factCheckResults.length > 0 || tavilyResults.length > 0) ? "warning" : "unknown",
       icon: CheckSquare,
       description: factCheckResults.length > 0 
         ? `${factCheckResults.length} claim(s) found in fact-check databases`
+        : tavilyResults.length > 0
+        ? `${tavilyResults.length} claim(s) analyzed with AI research`
         : "Analyzing content for verifiable claims...",
     },
   ];
@@ -79,6 +89,12 @@ export function Result() {
 
       setIsLoadingFactChecks(true);
       const allClaims: FactCheckClaim[] = [];
+      const tavilyData: Array<{
+        claim: string;
+        answer: string;
+        sources: TavilySearchResult[];
+        confidence: number;
+      }> = [];
 
       try {
         // Check each extracted claim
@@ -88,9 +104,18 @@ export function Result() {
           });
           if (response.claims && response.claims.length > 0) {
             allClaims.push(...response.claims);
+          } else if (API_CONFIG.tavily.apiKey) {
+            // Use Tavily as fallback when Google Fact Check has no results
+            try {
+              const tavilyResult = await verifyClaimWithTavily(claim);
+              tavilyData.push(tavilyResult);
+            } catch (error) {
+              console.error("Error fetching Tavily data for claim:", claim, error);
+            }
           }
         }
         setFactCheckResults(allClaims);
+        setTavilyResults(tavilyData);
       } catch (error) {
         console.error("Error fetching fact checks:", error);
         setFactCheckError("Failed to fetch fact-check data");
@@ -352,7 +377,7 @@ export function Result() {
               <p>{factCheckError}</p>
               <p className="text-sm mt-2 text-gray-400">Configure your API key to enable fact-checking</p>
             </div>
-          ) : factCheckResults.length === 0 ? (
+          ) : factCheckResults.length === 0 && tavilyResults.length === 0 ? (
             <div className="p-6 rounded-2xl bg-[#10b981]/10 border border-[#10b981]/30">
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-6 h-6 text-[#10b981]" />
@@ -428,6 +453,71 @@ export function Result() {
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+                </motion.div>
+              ))}
+            </div>
+          )}
+
+          {/* Tavily AI Research Results */}
+          {tavilyResults.length > 0 && (
+            <div className="space-y-4 mt-6">
+              <div className="p-4 rounded-xl bg-[#7B61FF]/10 border border-[#7B61FF]/30">
+                <div className="flex items-center gap-3">
+                  <Sparkles className="w-6 h-6 text-[#7B61FF]" />
+                  <div>
+                    <p className="text-[#7B61FF] font-semibold">AI Research Analysis</p>
+                    <p className="text-sm text-gray-400 mt-1">
+                      {tavilyResults.length} claim(s) analyzed using advanced AI research
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {tavilyResults.map((result, idx) => (
+                <motion.div
+                  key={idx}
+                  initial={{ opacity: 0, x: -20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: 0.9 + idx * 0.1 }}
+                  className="p-6 rounded-2xl bg-gradient-to-br from-[#7B61FF]/20 to-[#7B61FF]/5 border border-[#7B61FF]/30"
+                >
+                  <h4 className="text-lg font-semibold mb-3 text-[#7B61FF]">"{result.claim}"</h4>
+                  <p className="text-gray-300 mb-4 leading-relaxed">{result.answer}</p>
+                  
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="px-3 py-1 rounded-full bg-[#0B1120]/50 border border-[#7B61FF]/30">
+                      <span className="text-sm">
+                        Confidence: <span className="font-semibold text-[#7B61FF]">{result.confidence}%</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {result.sources.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium text-gray-400">Top Sources:</p>
+                      {result.sources.slice(0, 2).map((source, srcIdx) => (
+                        <div
+                          key={srcIdx}
+                          className="bg-[#0B1120]/50 rounded-xl p-3 border border-[#7B61FF]/10"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex-1">
+                              <p className="text-sm font-medium text-[#7B61FF] mb-1">{source.title}</p>
+                              <p className="text-xs text-gray-400 line-clamp-2">{source.content}</p>
+                            </div>
+                            <a
+                              href={source.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#7B61FF] hover:text-[#00F5FF] transition-colors flex-shrink-0"
+                            >
+                              <ExternalLink className="w-4 h-4" />
+                            </a>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </motion.div>

@@ -8,9 +8,11 @@ import {
   AlertCircle,
   ExternalLink,
   Loader2,
+  Sparkles,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { searchFactChecks, getCredibilityScore, FactCheckClaim } from "../../services/factCheckService";
+import { verifyClaimWithTavily, TavilySearchResult } from "../../services/tavilyService";
 import { API_CONFIG } from "../../config/api";
 
 export function FactCheck() {
@@ -19,6 +21,11 @@ export function FactCheck() {
   const [apiKey, setApiKey] = useState(API_CONFIG.google.apiKey);
   const [isLoading, setIsLoading] = useState(false);
   const [results, setResults] = useState<FactCheckClaim[]>([]);
+  const [tavilyResults, setTavilyResults] = useState<{
+    answer: string;
+    sources: TavilySearchResult[];
+    confidence: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleSearch = async () => {
@@ -34,16 +41,29 @@ export function FactCheck() {
 
     setIsLoading(true);
     setError(null);
+    setTavilyResults(null);
     
     try {
+      // Try Google Fact Check first
       const response = await searchFactChecks(query, apiKey, {
         pageSize: 10,
       });
       
       setResults(response.claims || []);
       
+      // If no results from Google, try Tavily for research
       if (!response.claims || response.claims.length === 0) {
-        setError("No fact-checks found for this query");
+        if (API_CONFIG.tavily.apiKey) {
+          try {
+            const tavilyData = await verifyClaimWithTavily(query);
+            setTavilyResults(tavilyData);
+          } catch (tavilyError) {
+            console.error('Tavily error:', tavilyError);
+            setError("No fact-checks found for this query. Try:\n• Using more specific claims\n• Rephrasing your query\n• Searching for well-known claims that have been fact-checked");
+          }
+        } else {
+          setError("No fact-checks found for this query. Try:\n• Using more specific claims\n• Rephrasing your query\n• Searching for well-known claims that have been fact-checked");
+        }
       }
     } catch (err) {
       setError("Failed to fetch fact-checks. Please check your API key and try again.");
@@ -244,6 +264,83 @@ export function FactCheck() {
                 )}
               </motion.div>
             ))}
+          </div>
+        )}
+
+        {/* Tavily AI Research Results */}
+        {tavilyResults && (
+          <div className="space-y-6">
+            <div className="flex items-center gap-3">
+              <Sparkles className="w-6 h-6 text-[#7B61FF]" />
+              <h2 className="text-2xl font-bold">AI Research Results</h2>
+              <span className="px-3 py-1 text-xs font-semibold bg-[#7B61FF]/20 text-[#7B61FF] rounded-full">
+                Powered by Tavily
+              </span>
+            </div>
+
+            {/* AI Answer */}
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="bg-gradient-to-br from-[#7B61FF]/20 to-[#7B61FF]/5 border border-[#7B61FF]/30 rounded-2xl p-6"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-[#7B61FF]/20 flex items-center justify-center flex-shrink-0">
+                  <Sparkles className="w-6 h-6 text-[#7B61FF]" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-lg font-semibold mb-2">AI Analysis</h3>
+                  <p className="text-gray-300 leading-relaxed">{tavilyResults.answer}</p>
+                  <div className="mt-4 flex items-center gap-2">
+                    <div className="px-3 py-1 rounded-full bg-[#0B1120]/50 border border-[#7B61FF]/30">
+                      <span className="text-sm">
+                        Confidence: <span className="font-semibold text-[#7B61FF]">{tavilyResults.confidence}%</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* Sources */}
+            {tavilyResults.sources.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="text-xl font-semibold">Sources</h3>
+                {tavilyResults.sources.map((source, idx) => (
+                  <motion.div
+                    key={idx}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: idx * 0.1 }}
+                    className="bg-[#0D1829] border border-[#7B61FF]/20 rounded-xl p-4 hover:border-[#7B61FF]/40 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex-1">
+                        <h4 className="font-semibold mb-1 text-[#7B61FF]">{source.title}</h4>
+                        <p className="text-sm text-gray-400 mb-2 line-clamp-2">{source.content}</p>
+                        <div className="flex items-center gap-3 text-xs text-gray-500">
+                          <span>Relevance: {Math.round(source.score * 100)}%</span>
+                          {source.published_date && (
+                            <>
+                              <span>•</span>
+                              <span>{new Date(source.published_date).toLocaleDateString()}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <a
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#7B61FF] hover:text-[#00F5FF] transition-colors"
+                      >
+                        <ExternalLink className="w-5 h-5" />
+                      </a>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
